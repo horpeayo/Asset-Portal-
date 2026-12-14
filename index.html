@@ -141,6 +141,56 @@
     #requestForm { display: none; }
     #requestForm.show { display: block; }
 
+    /* ===== Thank-you screen ===== */
+    #thankYou { display: none; text-align: center; padding: 16px 0 6px; }
+    #thankYou.show { display: block; }
+    .check-circle {
+      width: 72px; height: 72px;
+      margin: 0 auto 18px;
+      border-radius: 50%;
+      background: var(--brand-soft);
+      border: 2px solid var(--brand);
+      display: grid; place-items: center;
+      animation: pop 0.35s ease-out;
+    }
+    @keyframes pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #thankYou h3 { font-size: 26px; margin-bottom: 6px; }
+    #thankYou .lead { color: var(--muted); margin-bottom: 22px; }
+    .ref-box {
+      display: inline-block;
+      background: var(--brand-soft);
+      border: 1px dashed var(--brand);
+      border-radius: 8px;
+      padding: 10px 22px;
+      margin-bottom: 22px;
+    }
+    .ref-box span { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+    .ref-box strong { font-size: 24px; color: var(--brand); }
+    .summary {
+      max-width: 420px;
+      margin: 0 auto 26px;
+      text-align: left;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .summary div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 14px; }
+    .summary div:nth-child(odd) { background: var(--bg); }
+    .summary dt { color: var(--muted); }
+    .summary dd { font-weight: 600; text-align: right; }
+    .btn-new {
+      padding: 12px 26px;
+      border: none;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-new:hover { background: var(--brand-dark); }
+
     .grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -261,7 +311,7 @@
 
   <main>
     <div class="card">
-      <h3>Submit a request</h3>
+      <h3 id="cardTitle">Submit a request</h3>
 
       <!-- Shown until the user signs in -->
       <div id="signInPanel">
@@ -364,6 +414,23 @@
 
         <button type="submit" class="btn-submit" id="submitBtn">Submit request</button>
       </form>
+
+      <!-- Thank-you screen, shown after a successful submission -->
+      <div id="thankYou" aria-live="polite">
+        <div class="check-circle">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#096d49" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </div>
+        <h3>Thank you!</h3>
+        <p class="lead">Your request has been submitted. A confirmation email is on its way to <strong id="tyEmail"></strong>.</p>
+        <div class="ref-box"><span>Reference number</span><strong id="tyRef"></strong></div>
+        <dl class="summary">
+          <div><dt>Request type</dt><dd id="tyType"></dd></div>
+          <div><dt>Asset</dt><dd id="tyAsset"></dd></div>
+          <div id="tyReturnRow"><dt>Return date</dt><dd id="tyReturn"></dd></div>
+          <div><dt>Submitted</dt><dd id="tyDate"></dd></div>
+        </dl>
+        <button type="button" class="btn-new" id="newRequestBtn">+ Submit a new request</button>
+      </div>
 
       <div class="message" id="message"></div>
     </div>
@@ -478,6 +545,8 @@
       } catch (err) { console.error(err); }
       form.reset();
       returnField.classList.remove("show");
+      $("thankYou").classList.remove("show");
+      $("cardTitle").style.display = "";
       showSignedOut();
     }
 
@@ -654,8 +723,20 @@
           body: JSON.stringify({ fields })
         });
 
-        showMessage("Thank you! Your " + typeSelect.value + " has been submitted. " +
-          "Your reference number is #" + item.id + ". A confirmation email is on its way.", "success");
+        // Fill in and show the thank-you screen
+        $("tyEmail").textContent = values.email;
+        $("tyRef").textContent = "#" + item.id;
+        $("tyType").textContent = values.requestType;
+        $("tyAsset").textContent = values.assetName;
+        $("tyReturnRow").style.display = values.returnDate ? "flex" : "none";
+        $("tyReturn").textContent = values.returnDate
+          ? new Date(returnDate.value + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+          : "";
+        $("tyDate").textContent = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+        form.classList.remove("show");
+        $("thankYou").classList.add("show");
+        $("cardTitle").style.display = "none";
+        window.scrollTo({ top: 0, behavior: "smooth" });
 
         // Keep name and email, clear the rest
         const keepName = $("fullName").value;
@@ -676,6 +757,16 @@
 
     $("signInBtn").addEventListener("click", signIn);
     $("signOutBtn").addEventListener("click", signOut);
+
+    // "Submit a new request" goes back to an empty form (name and email stay filled)
+    $("newRequestBtn").addEventListener("click", () => {
+      $("thankYou").classList.remove("show");
+      $("cardTitle").style.display = "";
+      clearMessage();
+      form.classList.add("show");
+      form.querySelectorAll(".field.invalid").forEach(f => f.classList.remove("invalid"));
+      $("department").focus();
+    });
 
     // ----- Start up: restore a previous sign-in in this browser tab -----
     (async () => {
