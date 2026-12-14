@@ -335,6 +335,25 @@
             <p class="note">When will you bring the asset back?</p>
           </div>
 
+          <!-- Asset details -->
+          <div class="field full">
+            <label for="assetName">Asset name <span class="req">*</span></label>
+            <input type="text" id="assetName" name="assetName" placeholder="e.g. HP EliteBook 840 laptop" required>
+            <div class="error-text">Please enter the asset name.</div>
+          </div>
+
+          <div class="field" id="assetTagField">
+            <label for="assetTag">Asset tag <span class="req tag-req" style="display:none">*</span></label>
+            <input type="text" id="assetTag" name="assetTag" placeholder="e.g. ECW-IT-0042">
+            <div class="error-text">Please enter the asset tag.</div>
+          </div>
+
+          <div class="field" id="serialField">
+            <label for="serialNumber">Serial number <span class="req tag-req" style="display:none">*</span></label>
+            <input type="text" id="serialNumber" name="serialNumber" placeholder="e.g. 5CG1234XYZ">
+            <div class="error-text">Please enter the serial number.</div>
+          </div>
+
           <div class="field full">
             <label for="justification">Justification <span class="req">*</span></label>
             <textarea id="justification" name="justification" placeholder="Explain why you need this asset, or which asset you're returning." required></textarea>
@@ -371,9 +390,9 @@
       sitePath: "/sites/demo",                        // your site
       listName: "Asset Portal",                       // your list's name, exactly as shown
 
-      // SharePoint column INTERNAL names (left side = form, right side = SharePoint).
-      // If a save fails with "Field ... is not recognized", check the internal name:
-      // List settings > click the column > look at "Field=" at the end of the URL.
+      // SharePoint column names, exactly as they appear in the list
+      // (left side = form, right side = SharePoint column).
+      // The page finds each column's hidden internal name automatically.
       fields: {
         title:         "Title",
         fullName:      "Name",
@@ -383,6 +402,9 @@
         state:         "State",
         requestType:   "RequestType",
         returnDate:    "ReturnDate",
+        assetName:     "Asset Name",
+        assetTag:      "Asset Tag",
+        serialNumber:  "Serial Number",
         justification: "Justification"
       }
     };
@@ -494,15 +516,43 @@
     }
 
     // Find the SharePoint site and list IDs once, then remember them
-    let siteId = null, listId = null;
+    let siteId = null, listId = null, columnMap = null;
     async function findList(token) {
-      if (siteId && listId) return;
+      if (siteId && listId && columnMap) return;
       const site = await graph("/sites/" + CONFIG.siteHost + ":" + CONFIG.sitePath, token);
       siteId = site.id;
       const lists = await graph("/sites/" + siteId + "/lists?$select=id,displayName", token);
       const match = lists.value.find(l => l.displayName.toLowerCase() === CONFIG.listName.toLowerCase());
       if (!match) throw new Error('List "' + CONFIG.listName + '" was not found on the site.');
       listId = match.id;
+
+      // Read the list's columns so we can match display names to internal names
+      // (e.g. a column shown as "Name" may really be called "Name0" inside SharePoint)
+      const cols = await graph("/sites/" + siteId + "/lists/" + listId + "/columns?$select=name,displayName,readOnly", token);
+      columnMap = {};
+      cols.value.forEach(c => {
+        if (c.readOnly) return;
+        const key = (s) => s.toLowerCase().replace(/[\s_]/g, "");
+        if (!columnMap[key(c.displayName)]) columnMap[key(c.displayName)] = c.name;
+        if (!columnMap[key(c.name)]) columnMap[key(c.name)] = c.name;
+      });
+    }
+
+    // Turn { formKey: value } into { SharePointInternalName: value }.
+    // Lists every missing column at once if the list is not set up yet.
+    function mapFields(values) {
+      const out = {}, missing = [];
+      Object.keys(values).forEach(k => {
+        const display = CONFIG.fields[k];
+        const internal = columnMap[display.toLowerCase().replace(/[\s_]/g, "")];
+        if (internal) out[internal] = values[k];
+        else missing.push(display);
+      });
+      if (missing.length) {
+        throw new Error("these columns are missing in the SharePoint list: " +
+          missing.join(", ") + ". Add them to the list, then submit again.");
+      }
+      return out;
     }
 
     // ----- Form behaviour -----
@@ -516,6 +566,16 @@
     returnDate.min = tomorrowISO();
 
     // Show the return date only for Loan Form
+    // Asset tag + serial number are required only when returning an asset
+    function updateTagRequirement() {
+      const isReturn = typeSelect.value === "Return Form";
+      document.querySelectorAll(".tag-req").forEach(s => s.style.display = isReturn ? "inline" : "none");
+      if (!isReturn) {
+        $("assetTagField").classList.remove("invalid");
+        $("serialField").classList.remove("invalid");
+      }
+    }
+
     typeSelect.addEventListener("change", () => {
       const isLoan = typeSelect.value === "Loan Form";
       returnField.classList.toggle("show", isLoan);
@@ -523,6 +583,7 @@
         returnDate.value = "";
         returnField.classList.remove("invalid");
       }
+      updateTagRequirement();
     });
 
     function validate() {
@@ -532,6 +593,13 @@
         returnField.classList.toggle("invalid", !valid);
         if (!valid) ok = false;
       }
+      if (typeSelect.value === "Return Form") {
+        [["assetTag", "assetTagField"], ["serialNumber", "serialField"]].forEach(([inputId, fieldId]) => {
+          const valid = $(inputId).value.trim() !== "";
+          $(fieldId).classList.toggle("invalid", !valid);
+          if (!valid) ok = false;
+        });
+      }
       form.querySelectorAll("[required]").forEach(el => {
         const valid = el.value.trim() !== "";
         el.closest(".field").classList.toggle("invalid", !valid);
@@ -540,7 +608,7 @@
       return ok;
     }
 
-    form.querySelectorAll("[required], #returnDate").forEach(el => {
+    form.querySelectorAll("[required], #returnDate, #assetTag, #serialNumber").forEach(el => {
       el.addEventListener("input", () => el.closest(".field").classList.remove("invalid"));
     });
 
@@ -557,18 +625,21 @@
         return;
       }
 
-      const f = CONFIG.fields;
-      const fields = {};
-      fields[f.title]         = typeSelect.value + " - " + $("fullName").value.trim();
-      fields[f.fullName]      = $("fullName").value.trim();
-      fields[f.email]         = $("email").value.trim();
-      fields[f.department]    = $("department").value.trim();
-      fields[f.designation]   = $("designation").value.trim();
-      fields[f.state]         = $("state").value;
-      fields[f.requestType]   = typeSelect.value;
-      fields[f.justification] = $("justification").value.trim();
+      const values = {
+        title:         typeSelect.value + " - " + $("assetName").value.trim(),
+        fullName:      $("fullName").value.trim(),
+        email:         $("email").value.trim(),
+        department:    $("department").value.trim(),
+        designation:   $("designation").value.trim(),
+        state:         $("state").value,
+        requestType:   typeSelect.value,
+        assetName:     $("assetName").value.trim(),
+        assetTag:      $("assetTag").value.trim(),
+        serialNumber:  $("serialNumber").value.trim(),
+        justification: $("justification").value.trim()
+      };
       if (typeSelect.value === "Loan Form") {
-        fields[f.returnDate] = returnDate.value + "T00:00:00Z";
+        values.returnDate = returnDate.value + "T00:00:00Z";
       }
 
       btn.disabled = true;
@@ -577,6 +648,7 @@
       try {
         const token = await getToken();
         await findList(token);
+        const fields = mapFields(values);
         const item = await graph("/sites/" + siteId + "/lists/" + listId + "/items", token, {
           method: "POST",
           body: JSON.stringify({ fields })
@@ -592,6 +664,7 @@
         const account = msal.getActiveAccount();
         if (account) $("email").value = account.username;
         returnField.classList.remove("show");
+        updateTagRequirement();
       } catch (err) {
         console.error(err);
         showMessage("Sorry, your request could not be saved: " + err.message, "fail");
