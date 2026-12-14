@@ -56,6 +56,8 @@
       font-size: 18px;
     }
     header h1 { font-size: 20px; font-weight: 700; }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+    .brand:hover h1 { color: var(--brand); }
 
     /* Signed-in user area (top right) */
     .user-area {
@@ -205,6 +207,8 @@
       margin-bottom: 6px;
     }
     label .req { color: var(--error); }
+    .field-note { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    label .optional { color: var(--muted); font-weight: 400; font-size: 13px; }
 
     input, select, textarea {
       width: 100%;
@@ -294,8 +298,10 @@
 
   <header>
     <div class="header-inner">
-      <div class="logo">AR</div>
-      <h1>Asset Request Portal</h1>
+      <a href="./" class="brand" title="Back to the portal home page">
+        <div class="logo">AR</div>
+        <h1>Asset Request Portal</h1>
+      </a>
       <div class="user-area" id="userArea">
         <span class="who">Signed in as <strong id="whoName"></strong></span>
         <button type="button" class="btn-outline" id="signOutBtn" style="display:none">Sign out</button>
@@ -336,8 +342,10 @@
           </div>
 
           <div class="field">
-            <label for="email">Email address</label>
-            <input type="email" id="email" name="email" readonly>
+            <label for="email">Email address <span class="req">*</span></label>
+            <input type="email" id="email" name="email" required>
+            <div class="error-text">Please enter a valid email address.</div>
+            <p class="field-note">Filling this in for someone else? Change the name and email to theirs.</p>
           </div>
 
           <div class="field">
@@ -393,13 +401,13 @@
           </div>
 
           <div class="field" id="assetTagField">
-            <label for="assetTag">Asset tag <span class="req tag-req" style="display:none">*</span></label>
+            <label for="assetTag">Asset tag <span class="optional">(optional)</span></label>
             <input type="text" id="assetTag" name="assetTag" placeholder="e.g. ECW-IT-0042">
             <div class="error-text">Please enter the asset tag.</div>
           </div>
 
           <div class="field" id="serialField">
-            <label for="serialNumber">Serial number <span class="req tag-req" style="display:none">*</span></label>
+            <label for="serialNumber">Serial number <span class="optional">(optional)</span></label>
             <input type="text" id="serialNumber" name="serialNumber" placeholder="e.g. 5CG1234XYZ">
             <div class="error-text">Please enter the serial number.</div>
           </div>
@@ -472,6 +480,7 @@
         assetName:     "Asset Name",
         assetTag:      "Asset Tag",
         serialNumber:  "Serial Number",
+        submittedBy:   "Submitted By",   // optional column: who actually filled the form
         justification: "Justification"
       }
     };
@@ -638,7 +647,6 @@
     // Asset tag + serial number are required only when returning an asset
     function updateTagRequirement() {
       const isReturn = typeSelect.value === "Return Form";
-      document.querySelectorAll(".tag-req").forEach(s => s.style.display = isReturn ? "inline" : "none");
       if (!isReturn) {
         $("assetTagField").classList.remove("invalid");
         $("serialField").classList.remove("invalid");
@@ -662,15 +670,9 @@
         returnField.classList.toggle("invalid", !valid);
         if (!valid) ok = false;
       }
-      if (typeSelect.value === "Return Form") {
-        [["assetTag", "assetTagField"], ["serialNumber", "serialField"]].forEach(([inputId, fieldId]) => {
-          const valid = $(inputId).value.trim() !== "";
-          $(fieldId).classList.toggle("invalid", !valid);
-          if (!valid) ok = false;
-        });
-      }
       form.querySelectorAll("[required]").forEach(el => {
-        const valid = el.value.trim() !== "";
+        let valid = el.value.trim() !== "";
+        if (valid && el.type === "email") valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(el.value.trim());
         el.closest(".field").classList.toggle("invalid", !valid);
         if (!valid) ok = false;
       });
@@ -717,7 +719,11 @@
       try {
         const token = await getToken();
         await findList(token);
+        // Record who filled the form, if the list has a "Submitted By" column (optional)
+        const sbKey = CONFIG.fields.submittedBy.toLowerCase().replace(/[\s_]/g, "");
+        const signedIn = msal.getActiveAccount();
         const fields = mapFields(values);
+        if (columnMap[sbKey] && signedIn) fields[columnMap[sbKey]] = signedIn.username;
         const item = await graph("/sites/" + siteId + "/lists/" + listId + "/items", token, {
           method: "POST",
           body: JSON.stringify({ fields })
@@ -738,12 +744,13 @@
         $("cardTitle").style.display = "none";
         window.scrollTo({ top: 0, behavior: "smooth" });
 
-        // Keep name and email, clear the rest
-        const keepName = $("fullName").value;
+        // Clear the form and refill the signed-in user's own name and email
         form.reset();
-        $("fullName").value = keepName;
         const account = msal.getActiveAccount();
-        if (account) $("email").value = account.username;
+        if (account) {
+          $("fullName").value = account.name || "";
+          $("email").value = account.username || "";
+        }
         returnField.classList.remove("show");
         updateTagRequirement();
       } catch (err) {
@@ -758,7 +765,7 @@
     $("signInBtn").addEventListener("click", signIn);
     $("signOutBtn").addEventListener("click", signOut);
 
-    // "Submit a new request" goes back to an empty form (name and email stay filled)
+    // "Submit a new request" goes back to an empty form (your own name and email are refilled)
     $("newRequestBtn").addEventListener("click", () => {
       $("thankYou").classList.remove("show");
       $("cardTitle").style.display = "";
